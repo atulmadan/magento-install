@@ -1,0 +1,21 @@
+# Magento source (too large for git, install via composer)
+src/
+
+# Environment file with secrets
+.env
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Docker override files
+docker-compose.override.yml
+
+# Nginx generated config
+nginx/
