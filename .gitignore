@@ -7,6 +7,7 @@ src/
 # OS files
 .DS_Store
 Thumbs.db
+*:Zone.Identifier
 
 # IDE
 .idea/
