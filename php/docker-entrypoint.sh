@@ -3,30 +3,16 @@ set -e
 
 MAGENTO_ROOT=/var/www/html
 
-if [ -d "$MAGENTO_ROOT/pub" ]; then
-    echo "Setting Magento directory permissions..."
-    find $MAGENTO_ROOT/var \
-         $MAGENTO_ROOT/generated \
-         $MAGENTO_ROOT/pub/static \
-         $MAGENTO_ROOT/pub/media \
-         $MAGENTO_ROOT/app/etc \
-         -type d -exec chmod g+ws {} + 2>/dev/null || true
-    find $MAGENTO_ROOT/var \
-         $MAGENTO_ROOT/generated \
-         $MAGENTO_ROOT/pub/static \
-         $MAGENTO_ROOT/pub/media \
-         $MAGENTO_ROOT/app/etc \
-         -type f -exec chmod g+w {} + 2>/dev/null || true
-    chown -R www-data:www-data \
-         $MAGENTO_ROOT/var \
-         $MAGENTO_ROOT/generated \
-         $MAGENTO_ROOT/pub/static \
-         $MAGENTO_ROOT/pub/media \
-         $MAGENTO_ROOT/app/etc 2>/dev/null || true
-    chmod +x $MAGENTO_ROOT/bin/magento 2>/dev/null || true
-    echo "Permissions set successfully."
-else
-    echo "Magento not found yet, skipping permissions setup."
+# php-fpm runs as www-data, so www-data must own the Magento files (including
+# the empty folder Composer downloads Magento into). Only run the slow
+# recursive chown when something is owned by another user, e.g. root.
+if [ -n "$(find "$MAGENTO_ROOT" ! -user www-data 2>/dev/null | head -n 1)" ]; then
+    echo "Setting ownership of $MAGENTO_ROOT to www-data..."
+    chown -R www-data:www-data "$MAGENTO_ROOT"
+fi
+
+if [ -f "$MAGENTO_ROOT/bin/magento" ]; then
+    chmod +x "$MAGENTO_ROOT/bin/magento"
 fi
 
 exec "$@"

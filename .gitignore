@@ -18,5 +18,3 @@ Thumbs.db
 # Docker override files
 docker-compose.override.yml
 
-# Nginx generated config
-nginx/

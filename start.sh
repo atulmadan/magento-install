@@ -1,10 +1,6 @@
 #!/bin/bash
 set -e
-
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-NC='\033[0m'
+source "$(dirname "$0")/common.sh"
 
 echo -e "${GREEN}"
 echo "╔══════════════════════════════════════╗"
@@ -13,75 +9,69 @@ echo "╚═══════════════════════�
 echo -e "${NC}"
 
 # Check dependencies
-echo -e "${YELLOW}Checking dependencies...${NC}"
-if ! command -v docker &> /dev/null; then
-    echo -e "${RED}Docker is not installed. Please install Docker first.${NC}"
-    exit 1
-fi
-if ! command -v docker compose &> /dev/null; then
-    echo -e "${RED}Docker Compose is not installed. Please install Docker Compose first.${NC}"
-    exit 1
-fi
-echo -e "${GREEN}Dependencies OK${NC}"
+info "Checking dependencies..."
+command -v docker > /dev/null 2>&1 || fail "Docker is not installed. Please install Docker first."
+docker compose version > /dev/null 2>&1 || fail "Docker Compose is not installed. Please install Docker Compose first."
+ok "Dependencies OK"
 
-# Create required directories
-echo -e "${YELLOW}Creating required directories...${NC}"
-mkdir -p src nginx php
-
-# Copy nginx config if not present
-if [ ! -f "nginx/default.conf" ]; then
-    echo -e "${YELLOW}Copying nginx config...${NC}"
-    cp config/nginx.conf nginx/default.conf
+# .env holds the passwords and keys; create it on first run and stop so it can be edited.
+if [ ! -f .env ]; then
+    cp .env.example .env
+    fail "Created .env from .env.example. Edit it (base URL, passwords, Marketplace keys), then run start.sh again."
 fi
+load_env
 
-# Copy entrypoint if not present in php folder
-if [ ! -f "php/docker-entrypoint.sh" ]; then
-    echo -e "${YELLOW}Copying entrypoint script...${NC}"
-    cp config/docker-entrypoint.sh php/docker-entrypoint.sh
-    chmod +x php/docker-entrypoint.sh
-fi
+mkdir -p src
 
 # Build PHP image
-echo -e "${YELLOW}Building PHP image...${NC}"
+info "Building PHP image..."
 docker compose build php
-echo -e "${GREEN}PHP image built successfully${NC}"
+ok "PHP image built successfully"
 
-# Start all containers
-echo -e "${YELLOW}Starting containers...${NC}"
-docker compose up -d
-echo -e "${GREEN}Containers started${NC}"
+# Start everything except nginx: nginx needs Magento's files to start.
+info "Starting database, Redis, OpenSearch and PHP..."
+docker compose up -d db redis opensearch php
+ok "Containers started"
 
-# Wait for MySQL to be ready
-echo -e "${YELLOW}Waiting for MySQL to be ready...${NC}"
-until docker exec magento-db mysqladmin ping -h "localhost" --silent 2>/dev/null; do
-    printf '.'
-    sleep 2
-done
-echo -e "\n${GREEN}MySQL is ready${NC}"
+wait_for "MySQL" docker exec magento-db mysqladmin ping -h localhost --silent
+wait_for "OpenSearch" docker exec "$PHP_CONTAINER" curl -sf "http://${MAGENTO_OPENSEARCH_HOST}:9200"
 
-# Wait for OpenSearch to be ready
-echo -e "${YELLOW}Waiting for OpenSearch to be ready...${NC}"
-until curl -s http://localhost:9200 > /dev/null 2>&1; do
-    printf '.'
-    sleep 2
-done
-echo -e "\n${GREEN}OpenSearch is ready${NC}"
+# Download Magento into ./src the first time.
+if [ ! -f src/composer.json ]; then
+    if [ -n "$(ls -A src)" ]; then
+        fail "./src is not empty but has no composer.json. Empty it (or move its contents away) and run start.sh again."
+    fi
+    if [ -z "$MAGENTO_COMPOSER_PUBLIC_KEY" ] || [ -z "$MAGENTO_COMPOSER_PRIVATE_KEY" ]; then
+        fail "Set MAGENTO_COMPOSER_PUBLIC_KEY and MAGENTO_COMPOSER_PRIVATE_KEY in .env to download Magento.
+Get them at https://commercemarketplace.adobe.com/customer/accessKeys/"
+    fi
+    info "Downloading Magento ${MAGENTO_VERSION} into ./src (this takes several minutes)..."
+    composer_run create-project --no-interaction \
+        --repository-url=https://repo.magento.com/ \
+        "magento/project-community-edition=${MAGENTO_VERSION}" .
+    ok "Magento downloaded"
+fi
 
-# Check if Magento is already installed
+# Start (or restart with the current config) nginx.
+info "Starting nginx..."
+docker compose up -d web
+ok "nginx started on port ${WEB_PORT:-8080}"
+
 if [ -f "src/app/etc/env.php" ]; then
-    echo -e "${GREEN}Magento already installed. Skipping setup:install.${NC}"
-    echo -e "${YELLOW}Running cache flush...${NC}"
-    docker exec magento-php php bin/magento cache:flush
+    ok "Magento already installed. Skipping setup:install."
+    info "Running cache flush..."
+    magento cache:flush
+    NEXT=""
 else
-    echo -e "${YELLOW}Magento not installed. Running setup:install...${NC}"
-    echo -e "${YELLOW}Please run: bash scripts/install-magento.sh${NC}"
+    NEXT="Magento is not installed yet. Run: bash install-magento.sh"
 fi
 
 echo -e "${GREEN}"
 echo "╔══════════════════════════════════════╗"
 echo "║         Setup Complete!              ║"
-echo "║                                      ║"
-echo "║  Store:  http://magento.test         ║"
-echo "║  Admin:  http://magento.test/admin   ║"
 echo "╚══════════════════════════════════════╝"
+echo "  Store:  ${MAGENTO_BASE_URL}"
+echo "  Admin:  ${MAGENTO_BASE_URL}${MAGENTO_ADMIN_FRONTNAME:-admin}"
 echo -e "${NC}"
+[ -n "$NEXT" ] && info "$NEXT"
+exit 0
